@@ -587,7 +587,7 @@ body[data-view=shift] main#app{display:flex;flex-direction:column;overflow:hidde
   <span id="tabs" class="row" style="gap:6px"></span>
 </div></header>
 <main id="app"><div class="card" style="text-align:center"><p class="muted">實驗室開門中…</p></div></main>
-<footer class="copy">健仁醫院檢驗科版權所有(C) MTR TAI YI CHIEN · v26</footer>
+<footer class="copy">健仁醫院檢驗科版權所有(C) MTR TAI YI CHIEN · v28</footer>
 <div class="toast" id="toast"></div>
 <div id="instbar" style="display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:70;background:#1E2550;color:#fff;border-radius:16px;padding:12px 14px;box-shadow:0 6px 20px rgba(0,0,0,.3);font-size:14px;line-height:1.5">
   <div style="display:flex;gap:10px;align-items:center"><img src="icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1" id="insttxt"></div>
@@ -654,7 +654,7 @@ window.ADMIN_EMAILS=["jrmtteacher@gmail.com"];
     const hydrate=root=>{(root.querySelectorAll?root.querySelectorAll('img'):[]).forEach(im=>{const s=im.getAttribute('src')||'';if(s.startsWith(LOADING)){const id=s.slice(LOADING.length);getImg(id).then(d=>{if(d&&im.getAttribute('src')===s)im.src=d})}})};
     new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.tagName==='IMG')hydrate(n.parentNode||document);else hydrate(n)}}))).observe(document.documentElement,{childList:true,subtree:true});
     let done=false;
-    F.onAuthStateChanged(auth,u=>{if(!u){F.signInAnonymously(auth).catch(e=>console.warn(e));return}if(!done){done=true;resolveReady({db,user})}});
+    F.onAuthStateChanged(auth,u=>{if(!u){F.signInAnonymously(auth).catch(e=>{console.warn(e);window.__fbAuthErr=e.code||String(e);if(!done){done=true;resolveReady({db:null,user:null})}});return}if(!done){done=true;resolveReady({db,user})}});
   };
 })();
 </script>
@@ -901,7 +901,7 @@ function bindPicker(app,rerender,before){
 function renderHall(app){
   const st=myStats();
   let h='';
-  if(dbState==='none') h+=`<div class="note">⚠️ 目前讀不到題庫。請確認已登入 Claude 帳號後重新開啟連結。</div>`;
+  if(dbState==='none') h+=`<div class="note">⚠️ 目前讀不到題庫${window.__fbAuthErr?`（無法登入：${esc(window.__fbAuthErr)}）`:''}。請確認網路後重新開啟；若一直這樣，請截圖給管理員。</div>`;
   if(dbState==='slow') h+=`<div class="note">⏳ 題庫載入中，網路可能較慢…</div>`;
   if(local.pending.length||(local.pendingS||[]).length) h+=`<div class="note">📮 有 ${local.pending.length+(local.pendingS||[]).length} 筆紀錄還沒傳給老師。<button class="btn sm acc" data-go="sync" style="margin-left:6px">產生進度碼</button></div>`;
   h+=`<div class="whero hallh"><span class="bub" style="width:120px;height:120px;left:-30px;bottom:-50px"></span><span class="bub" style="width:60px;height:60px;left:48%;top:-24px"></span><span class="sparkle" style="right:34%;top:14px">✦</span>
@@ -1426,6 +1426,43 @@ function renderSurvey(app){
       ${ok?'':'<button class="btn acc" data-go="sync">產生進度碼</button> '}<button class="btn" data-go="hall">回地圖</button></div>`;
   };
 }
+
+/* ===== 匯出 Excel ===== */
+const today8=()=>{const d=new Date();return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`};
+async function saveXlsx(sheets,name){try{toast('產生 Excel 中…');const X=await loadXLSX();const wb=X.utils.book_new();
+  sheets.forEach(([sn,rows,widths])=>{const ws=X.utils.aoa_to_sheet(rows);if(widths)ws['!cols']=widths.map(w=>({wch:w}));X.utils.book_append_sheet(wb,ws,sn.slice(0,31))});
+  X.writeFile(wb,name);toast('✅ 已下載：'+name)}catch(e){console.warn(e);toast('匯出失敗，請確認網路後再試')}}
+function svQs(t){const S=SURVEYS[t],L=surveys.filter(x=>x.type===t);const lk=[...S.likert],op=[...S.open];
+  L.forEach(x=>{(x.likertQ||[]).forEach(q=>{if(!lk.includes(q))lk.push(q)});(x.openQ||[]).forEach(q=>{if(!op.includes(q))op.push(q)})});
+  const lv=(x,q)=>x.likertQ?x.likert[x.likertQ.indexOf(q)]:(S.likert.indexOf(q)>=0?x.likert[S.likert.indexOf(q)]:undefined);
+  const ov=(x,q)=>x.openQ?(x.openQ.indexOf(q)>=0?x.open[x.openQ.indexOf(q)]:''):(S.open.indexOf(q)>=0?x.open[S.open.indexOf(q)]:'');
+  return {S,L,lk,op,lv,ov}}
+function exportSatis(){if(!surveys.length)return toast('還沒有問卷回覆');
+  const stat=[['問卷','題號','題目','填答人數','平均','標準差','滿意以上（4–5 分）%','非常不同意(1)','不同意(2)','普通(3)','同意(4)','非常同意(5)']];const sheets=[];
+  ['learner','staff'].forEach(t=>{const {S,L,lk,op,lv,ov}=svQs(t);if(!L.length)return;
+    lk.forEach((q,i)=>{const v=L.map(x=>lv(x,q)).filter(n=>typeof n==='number'&&n>=1);if(!v.length)return;const m=v.reduce((a,b)=>a+b,0)/v.length;
+      const sd=v.length>1?Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/(v.length-1)):0;
+      stat.push([S.title,i+1,q,v.length,+m.toFixed(2),+sd.toFixed(2),Math.round(v.filter(n=>n>=4).length/v.length*100),...[1,2,3,4,5].map(k=>v.filter(n=>n===k).length)])});
+    const all=L.flatMap(x=>lk.map(q=>lv(x,q))).filter(n=>typeof n==='number'&&n>=1);
+    if(all.length){const m=all.reduce((a,b)=>a+b,0)/all.length,sd=all.length>1?Math.sqrt(all.reduce((a,b)=>a+(b-m)**2,0)/(all.length-1)):0;stat.push([S.title,'','整體滿意度（所有量表題）',L.length,+m.toFixed(2),+sd.toFixed(2),Math.round(all.filter(n=>n>=4).length/all.length*100)])}
+    stat.push([]);
+    const raw=[['姓名','身分','填寫時間',...lk.map((q,i)=>`Q${i+1} ${q}`),...op]];
+    L.slice().sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(x=>raw.push([x.name||'',x.role||'',x.ts?new Date(x.ts).toLocaleString('zh-TW',{hour12:false}):'',...lk.map(q=>lv(x,q)??''),...op.map(q=>ov(x,q)||'')]));
+    sheets.push([t==='learner'?'學員版回覆':'醫檢師版回覆',raw,[10,8,18,...lk.map(()=>14),...op.map(()=>40)]]);
+  });
+  saveXlsx([['統計',stat,[14,6,46,10,8,8,18,12,10,8,8,10]],...sheets],`細節實驗室_滿意度_${today8()}.xlsx`)}
+function hardRows(){const rs=results.slice();const agg={};
+  rs.forEach(r=>(r.items||[]).forEach(x=>{const a=agg[x.q]=agg[x.q]||{n:0,w:0,role:{}};a.n++;if(!x.ok)a.w++;const ro=r.role||'未填';a.role[ro]=a.role[ro]||{n:0,w:0};a.role[ro].n++;if(!x.ok)a.role[ro].w++}));
+  return Object.entries(agg).map(([id,v])=>{const q=questions.find(z=>z.id===id);const sh=id.startsWith('shift:');return {id,q,sh,...v,rate:v.w/v.n}}).filter(x=>x.q||x.sh).sort((a,b)=>b.rate-a.rate||b.n-a.n)}
+function exportHard(){const H=hardRows();if(!H.length)return toast('還沒有作答紀錄');const RL=['實習生','PGY','醫檢師'];
+  const rate=(o)=>o&&o.n?Math.round(o.w/o.n*100):'';
+  const rows=[['排名','來源','科室','關卡','類別','題型','題目','正確答案','作答次數','答錯次數','錯誤率%',...RL.map(r=>r+' 錯誤率%'),...RL.map(r=>r+' 作答次數')]];
+  H.forEach((x,i)=>{const q=x.q;rows.push([i+1,x.sh?'值班情境':'學習題庫',q?ROOMS[q.room]?.name||'':'',q?q.level||'':'',q?KIND_N[kindOf(q)].replace(/^\S+\s/,''):'',q?TYPE_N[q.type]||'':'',q?(q.prompt||''):x.id.replace(/^shift:/,''),q?(q.type==='choice'?q.answer:q.type==='sort'?(q.items||[]).join(' → '):'（圖片找錯）'):'',x.n,x.w,Math.round(x.rate*100),...RL.map(r=>rate(x.role[r])),...RL.map(r=>x.role[r]?.n||0)])});
+  const room={};H.filter(x=>x.q).forEach(x=>{const k=ROOMS[x.q.room]?.name||'其他';room[k]=room[k]||{n:0,w:0,t:0};room[k].n+=x.n;room[k].w+=x.w;room[k].t++});
+  const byRoom=[['科室','有人作答的題數','作答次數','答錯次數','正確率%'],...Object.entries(room).map(([k,v])=>[k,v.t,v.n,v.w,Math.round((1-v.w/v.n)*100)])];
+  const kd={};H.filter(x=>x.q).forEach(x=>{const k=KIND_N[kindOf(x.q)].replace(/^\S+\s/,'');RL.concat('未填').forEach(r=>{const o=x.role[r];if(!o)return;const key=k+'|'+r;kd[key]=kd[key]||{n:0,w:0};kd[key].n+=o.n;kd[key].w+=o.w})});
+  const byRole=[['類別','身分','作答次數','答錯次數','正確率%'],...Object.entries(kd).map(([k,v])=>[...k.split('|'),v.n,v.w,Math.round((1-v.w/v.n)*100)])];
+  saveXlsx([['難題分析',rows,[6,10,16,16,8,10,50,30,10,10,10,14,14,14,14,14,14]],['依科室',byRoom,[16,14,10,10,10]],['依類別與身分',byRole,[8,10,10,10,10]]],`細節實驗室_難題分析_${today8()}.xlsx`)}
 function renderSatis(){
   let h='';
   ['learner','staff'].forEach(t=>{const S=SURVEYS[t], L=surveys.filter(x=>x.type===t);
@@ -1438,7 +1475,7 @@ function renderSatis(){
     h+=`<div class="legend" style="margin-bottom:8px">${LIK.map((l,k)=>`<span><i style="background:${['#CF4C47','#F0A23B','#C9C1AE','#7FB8E6','#3A4AA6'][k]}"></i>${l}</span>`).join('')}</div>`;
     h+=S.open.map((q,i)=>{const ans=L.filter(x=>ov(x,q,i)).map(x=>({...x,_a:ov(x,q,i)}));return `<details class="oa"><summary>${q}（${ans.length}）</summary>${ans.map(x=>`<div class="oai"><b>${esc(x.name)}</b><span class="muted">・${esc(x.role)}</span><br>${nl(x._a)}</div>`).join('')||'<p class="muted">沒有回答</p>'}</details>`}).join('');
     h+=`</div>`;});
-  if(surveys.length) h+=`<button class="btn ghost full" id="svcsv" style="margin-bottom:14px">複製問卷結果（CSV，可貼到 Excel）</button>`;
+  if(surveys.length) h+=`<div class="row" style="margin-bottom:14px"><button class="btn" id="svxls" style="flex:2">⬇️ 匯出滿意度（Excel）</button><button class="btn ghost" id="svcsv" style="flex:1">複製 CSV</button></div>`;
   return h;
 }
 function svCsv(){
@@ -1789,7 +1826,7 @@ function renderScores(app){
     if(tab==='hard'){
       const agg={};rs.forEach(r=>(r.items||[]).forEach(x=>{agg[x.q]=agg[x.q]||{n:0,w:0};agg[x.q].n++;if(!x.ok)agg[x.q].w++}));
       const hard=Object.entries(agg).map(([id,v])=>({q:questions.find(q=>q.id===id),...v,rate:v.w/v.n})).filter(x=>x.q&&x.w>0).sort((a,b)=>b.rate-a.rate||b.n-a.n).slice(0,12);
-      h+=`<div class="card"><h3>最常答錯的題目</h3>${hard.length?`<div class="qlist">${hard.map(x=>`<div class="item"><div class="thumb">${x.q.img?`<img src="${x.q.img}" alt="">`:ROOMS[x.q.room]?.ic||'❓'}</div><div class="t"><b>${esc(x.q.prompt||x.q.answer||'')}</b><span class="muted">${esc(ROOMS[x.q.room]?.name||'')}・答錯 ${x.w}/${x.n} 次</span></div><span class="tag o">${Math.round(x.rate*100)}%</span></div>`).join('')}</div><p class="muted" style="margin-bottom:0">可作為海報「教學成效」與「教學改善」的依據。</p>`:'<p class="muted">目前沒有答錯紀錄。</p>'}</div>`;
+      h+=`<div class="card"><h3>最常答錯的題目</h3>${hard.length?`<div class="qlist">${hard.map(x=>`<div class="item"><div class="thumb">${x.q.img?`<img src="${x.q.img}" alt="">`:ROOMS[x.q.room]?.ic||'❓'}</div><div class="t"><b>${esc(x.q.prompt||x.q.answer||'')}</b><span class="muted">${esc(ROOMS[x.q.room]?.name||'')}・答錯 ${x.w}/${x.n} 次</span></div><span class="tag o">${Math.round(x.rate*100)}%</span></div>`).join('')}</div><p class="muted">可作為海報「教學成效」與「教學改善」的依據。這裡列出前 12 題，匯出的 Excel 會包含所有題目，還有依科室、依身分的正確率。</p><button class="btn full" id="hdxls">⬇️ 匯出難題分析（Excel）</button>`:'<p class="muted">目前沒有答錯紀錄。</p>'}</div>`;
     }
     if(tab==='log'||tab==='mine'){
       h+=`<div class="card"><div style="overflow-x:auto"><table><tr><th>時間</th>${isTeacher?'<th>學員</th>':''}<th>項目</th><th>成績</th><th></th></tr>
@@ -1802,6 +1839,8 @@ function renderScores(app){
   app.innerHTML=h;
   app.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{scoreTab=b.dataset.st;render()});
   if($('#svcsv')) $('#svcsv').onclick=svCsv;
+  if($('#svxls')) $('#svxls').onclick=exportSatis;
+  if($('#hdxls')) $('#hdxls').onclick=exportHard;
   bindRoster(app);
   if($('#csv')) $('#csv').onclick=()=>{const head='學員,身分,日期時間,類型,項目,房間,答對,題數,正確率(%),印章,提示次數,秒數';
     const lines=rs.map(r=>[r.name,r.role,new Date(r.ts).toLocaleString('zh-TW',{hour12:false}),{level:'闖關',test:'測驗',final:'總複習大挑戰',shift:'值班挑戰',random:'隨機練習'}[r.kind],r.label,ROOMS[r.room]?.name||'',r.score,r.total,r.pct,r.stamp==='gold'?'金章':r.stamp?'印章':'',r.hints,r.dur].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','));
@@ -1955,6 +1994,7 @@ function liveRender(){
 }
 (async()=>{
   render();
+  const slow0=setTimeout(()=>{if(dbState==='loading'){dbState='slow';render()}},10000);
   if(!window.claude||!claude.use){dbState='none';loadedQ=true;render();return}
   try{user=await claude.use('user')}catch(e){}
   try{if(user)canAdmin=!!(await user.isOwner())||!!(await user.canEdit())}catch(e){}
